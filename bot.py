@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+# ============================================================
+#  ALOOZ HOSTING — Discord AI Chat Bot
+#  Owner: SKPHDGAMER | Company: ALOOZ HOSTING
+#  Works like ChatGPT / DeepSeek / Gemini / Copilot
+#  Multi-language chat, problem solving, auto-delete messages
+# ============================================================
+
+import discord
+from discord.ext import commands
+import aiohttp
+import json
+import os
+import asyncio
+import urllib.parse
+from datetime import datetime
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
+LOG_FILE = os.path.join(BASE_DIR, "bot.log")
+
+AI_API_BASE = "https://text.pollinations.ai/"
+
+# ---------- helpers ----------
+
+def load_config():
+    with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def save_config(cfg):
+    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=4)
+
+def log(msg):
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    line = f"[{ts}] {msg}"
+    print(line, flush=True)
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+config = load_config()
+TOKEN = config["token"]
+OWNER_ID = int(config["owner_id"])
+AI_CHANNEL_ID = config.get("ai_channel")
+LOG_CHANNEL_ID = config.get("log_channel")
+
+intents = discord.Intents.all()
+bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
+
+# ---------- AI ----------
+
+async def get_ai_response(prompt):
+    url = AI_API_BASE + urllib.parse.quote(prompt)
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=90)) as resp:
+                if resp.status == 200:
+                    text = (await resp.text()).strip()
+                    return text if text else "Sorry, the AI returned an empty response."
+                return f"AI service returned status {resp.status}."
+    except Exception as e:
+        return f"Error contacting AI service: {e}"
+
+# ---------- logging to log channel ----------
+
+async def log_to_channel(text):
+    if LOG_CHANNEL_ID:
+        ch = bot.get_channel(int(LOG_CHANNEL_ID))
+        if ch:
+            try:
+                await ch.send(text)
+            except Exception:
+                pass
+
+# ---------- events ----------
+
+@bot.event
+async def on_ready():
+    log("=" * 52)
+    log("ALOOZ HOSTING — Discord AI Bot")
+    log("Owner: SKPHDGAMER")
+    log(f"Logged in as {bot.user} (ID: {bot.user.id})")
+    log(f"AI Channel ID: {AI_CHANNEL_ID}")
+    log(f"Log Channel ID: {LOG_CHANNEL_ID}")
+    log("=" * 52)
+    try:
+        synced = await bot.tree.sync()
+        log(f"Synced {len(synced)} slash command(s).")
+    except Exception as e:
+        log(f"Slash command sync error: {e}")
+
+@bot.event
+async def on_message(message):
+    if message.author == bot.user:
+        return
+
+    # AI chat only in the configured channel
+    if AI_CHANNEL_ID and message.channel.id == int(AI_CHANNEL_ID):
+        await handle_ai_chat(message)
+        return
+
+    await bot.process_commands(message)
+
+async def handle_ai_chat(message):
+    await log_to_channel(
+        f"**[{datetime.now().strftime('%Y-%m-%d %H:%M')}]** {message.author.mention} "
+        f"(in <#{message.channel.id}>):\n> {message.content[:500]}"
+    )
+
+    # auto-delete the user's message
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    content = message.content.strip()
+    has_image = bool(message.attachments)
+
+    if not content and not has_image:
+        return
+
+    thinking = await message.channel.send("🤔 **Thinking...**")
+
+    prompt = content
+    if has_image:
+        names = ", ".join(a.filename for a in message.attachments)
+        prompt = (prompt + f"\n[User uploaded image(s): {names}. Please respond helpfully.]").strip()
+
+    if not prompt:
+        prompt = "The user uploaded an image but wrote no text. Ask them what they would like help with."
+
+    full_prompt = (
+        "You are ALOOZ AI, a helpful and friendly AI assistant created by ALOOZ HOSTING "
+        "(owner: SKPHDGAMER). You can chat in ANY language (reply in the same language the "
+        "user writes), answer questions, solve problems, explain things, and give accurate, "
+        "clear and kind answers. Keep replies reasonably concise unless detail is needed.\n\n"
+        f"User: {prompt}\nAssistant:"
+    )
+
+    answer = await get_ai_response(full_prompt)
+
+    try:
+        await thinking.delete()
+    except Exception:
+        pass
+
+    # Discord message limit is 2000 chars
+    for i in range(0, len(answer), 1900):
+        await message.channel.send(answer[i:i + 1900])
+        await asyncio.sleep(0.3)
+
+    await log_to_channel(f"**ALOOZ AI replied:**\n> {answer[:500]}")
+
+# ---------- slash commands ----------
+
+def is_owner(interaction):
+    return interaction.user.id == OWNER_ID
+
+@bot.tree.command(name="set_ai_chat_channel", description="Set this channel as the AI chat channel (bot replies only here).")
+async def set_ai_chat_channel(interaction: discord.Interaction):
+    global AI_CHANNEL_ID
+    if not is_owner(interaction):
+        await interaction.response.send_message("⛔ Only the bot owner can use this.", ephemeral=True)
+        return
+    AI_CHANNEL_ID = interaction.channel.id
+    config["ai_channel"] = AI_CHANNEL_ID
+    save_config(config)
+    log(f"AI channel set to {AI_CHANNEL_ID} by {interaction.user}")
+    await interaction.response.send_message(
+        f"✅ AI chat channel set to {interaction.channel.mention}.\n"
+        f"The bot will now reply **only** in this channel, and messages here will auto-delete."
+    )
+
+@bot.tree.command(name="remove_ai_chat_channel", description="Remove the AI chat channel setting.")
+async def remove_ai_chat_channel(interaction: discord.Interaction):
+    global AI_CHANNEL_ID
+    if not is_owner(interaction):
+        await interaction.response.send_message("⛔ Only the bot owner can use this.", ephemeral=True)
+        return
+    AI_CHANNEL_ID = None
+    config["ai_channel"] = None
+    save_config(config)
+    log(f"AI channel removed by {interaction.user}")
+    await interaction.response.send_message("✅ AI chat channel removed. The bot will no longer auto-reply anywhere.")
+
+@bot.tree.command(name="bot_logs", description="[Admin only] Show recent bot logs.")
+async def bot_logs(interaction: discord.Interaction):
+    if not is_owner(interaction):
+        await interaction.response.send_message("⛔ Admin only.", ephemeral=True)
+        return
+    if os.path.exists(LOG_FILE):
+        with open(LOG_FILE, "r", encoding="utf-8") as f:
+            lines = f.readlines()[-30:]
+        content = "".join(lines) or "No logs yet."
+        await interaction.response.send_message(f"```\n{content}\n```")
+    else:
+        await interaction.response.send_message("No log file found yet.")
+
+@bot.tree.command(name="bot_status", description="Show bot status.")
+async def bot_status(interaction: discord.Interaction):
+    latency = round(bot.latency * 1000, 2)
+    embed = discord.Embed(title="🤖 ALOOZ AI — Status", color=discord.Color.green())
+    embed.add_field(name="Status", value="🟢 Online")
+    embed.add_field(name="Ping", value=f"{latency} ms")
+    embed.add_field(name="Servers", value=str(len(bot.guilds)))
+    embed.add_field(name="AI Channel", value=f"<#{AI_CHANNEL_ID}>" if AI_CHANNEL_ID else "Not set")
+    embed.add_field(name="Log Channel", value=f"<#{LOG_CHANNEL_ID}>" if LOG_CHANNEL_ID else "Not set")
+    embed.set_footer(text="ALOOZ HOSTING | SKPHDGAMER")
+    await interaction.response.send_message(embed=embed)
+
+@bot.tree.command(name="bot_ping", description="Check bot latency.")
+async def bot_ping(interaction: discord.Interaction):
+    latency = round(bot.latency * 1000, 2)
+    await interaction.response.send_message(f"🏓 Pong! `{latency} ms`")
+
+@bot.tree.command(name="bot_log_channel", description="[Admin only] Set this channel as the log channel (logs all member messages + bot replies).")
+async def bot_log_channel(interaction: discord.Interaction):
+    global LOG_CHANNEL_ID
+    if not is_owner(interaction):
+        await interaction.response.send_message("⛔ Admin only.", ephemeral=True)
+        return
+    LOG_CHANNEL_ID = interaction.channel.id
+    config["log_channel"] = LOG_CHANNEL_ID
+    save_config(config)
+    log(f"Log channel set to {LOG_CHANNEL_ID} by {interaction.user}")
+    await interaction.response.send_message(
+        f"✅ Log channel set to {interaction.channel.mention}.\n"
+        f"All AI-channel member messages and bot replies will be logged here."
+    )
+
+# ---------- run ----------
+
+if __name__ == "__main__":
+    log("Starting bot...")
+    bot.run(TOKEN)
