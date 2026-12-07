@@ -19,8 +19,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 LOG_FILE = os.path.join(BASE_DIR, "bot.log")
 
-AI_API_BASE = "https://text.pollinations.ai/"
-
 # ---------- helpers ----------
 
 def load_config():
@@ -32,7 +30,6 @@ def save_config(cfg):
         json.dump(cfg, f, ensure_ascii=False, indent=4)
 
 def now_str():
-    # Uses the VPS's own local time automatically — NO country/timezone setup needed.
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 def log(msg):
@@ -54,19 +51,88 @@ LOG_CHANNEL_ID = config.get("log_channel")
 intents = discord.Intents.all()
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
-# ---------- AI ----------
+# ---------- AI Logic (Auto Keyless & 4 Fallbacks) ----------
 
 async def get_ai_response(prompt):
-    url = AI_API_BASE + urllib.parse.quote(prompt)
+    
+    # ---------------------------------------------------------
+    # API 1: Google Gemini (Optional Key)
+    # ---------------------------------------------------------
+    # If you have a Gemini Key, put it below. If not, leave it as it is.
+    GEMINI_KEY = "YOUR_GEMINI_API_KEY" 
+    
+    if GEMINI_KEY and GEMINI_KEY != "YOUR_GEMINI_API_KEY":
+        try:
+            url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent"
+            headers = {"Content-Type": "application/json"}
+            params = {"key": GEMINI_KEY} 
+            data = {"contents": [{"parts": [{"text": prompt}]}]}
+            
+            async with aiohttp.ClientSession() as session:
+                async with session.post(url, json=data, headers=headers, params=params, timeout=aiohttp.ClientTimeout(total=90)) as resp:
+                    if resp.status == 200:
+                        result = await resp.json()
+                        text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+                        if text: return text
+        except Exception as e:
+            log(f"API 1 (Gemini) failed: {e}")
+
+    # ---------------------------------------------------------
+    # API 2: Pollinations Auto (Auto Keyless)
+    # ---------------------------------------------------------
     try:
+        # Pollinations works without a key using GET request
+        encoded_prompt = urllib.parse.quote(prompt)
+        url = f"https://text.pollinations.ai/{encoded_prompt}"
+        
         async with aiohttp.ClientSession() as session:
             async with session.get(url, timeout=aiohttp.ClientTimeout(total=90)) as resp:
                 if resp.status == 200:
                     text = (await resp.text()).strip()
-                    return text if text else "Sorry, the AI returned an empty response."
-                return f"AI service returned status {resp.status}."
+                    if text: return text
     except Exception as e:
-        return f"Error contacting AI service: {e}"
+        log(f"API 2 (Pollinations Auto) failed: {e}")
+
+    # ---------------------------------------------------------
+    # API 3: Free Anthropic Keyless (Auto Keyless)
+    # ---------------------------------------------------------
+    try:
+        url = "https://api.freekeyanthropicapi.com/v1/chat/completions"
+        headers = {"Content-Type": "application/json"}
+        data = {
+            "model": "free-ai",
+            "messages": [{"role": "user", "content": prompt}]
+        }
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, json=data, headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as resp:
+                if resp.status == 200:
+                    result = await resp.json()
+                    text = result["choices"][0]["message"]["content"].strip()
+                    if text: return text
+    except Exception as e:
+        log(f"API 3 (FreeAnthropic) failed: {e}")
+
+    # ---------------------------------------------------------
+    # API 4: UncloseAI Keyless (Auto Keyless)
+    # ---------------------------------------------------------
+    try:
+        url = "https://uncloseai.com/v1/chat/completions" 
+        headers = {"Content-Type": "application/json"}
+        data = {
+            "model": "Hermes-3-Llama-3.1-8B",
+            "messages": [{"role": "user", "content": prompt}]
+        }
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, json=data, headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as resp:
+                if resp.status == 200:
+                    result = await resp.json()
+                    text = result["choices"][0]["message"]["content"].strip()
+                    if text: return text
+    except Exception as e:
+        log(f"API 4 (UncloseAI) failed: {e}")
+
+    # If all APIs fail
+    return "⛔ Sorry, all AI services are currently down. Please try again later."
 
 # ---------- logging to log channel ----------
 
@@ -101,7 +167,6 @@ async def on_message(message):
     if message.author == bot.user:
         return
 
-    # AI chat only in the configured channel
     if AI_CHANNEL_ID and message.channel.id == int(AI_CHANNEL_ID):
         await handle_ai_chat(message)
         return
@@ -114,7 +179,6 @@ async def handle_ai_chat(message):
         f"(in <#{message.channel.id}>):\n> {message.content[:500]}"
     )
 
-    # auto-delete the user's message
     try:
         await message.delete()
     except Exception:
@@ -151,7 +215,6 @@ async def handle_ai_chat(message):
     except Exception:
         pass
 
-    # Discord message limit is 2000 chars
     for i in range(0, len(answer), 1900):
         await message.channel.send(answer[i:i + 1900])
         await asyncio.sleep(0.3)
@@ -163,7 +226,7 @@ async def handle_ai_chat(message):
 def is_owner(interaction):
     return interaction.user.id == OWNER_ID
 
-@bot.tree.command(name="set_ai_chat_channel", description="Set this channel as the AI chat channel (bot replies only here).")
+@bot.tree.command(name="set_ai_chat_channel", description="Set this channel as the AI chat channel.")
 async def set_ai_chat_channel(interaction: discord.Interaction):
     global AI_CHANNEL_ID
     if not is_owner(interaction):

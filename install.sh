@@ -77,11 +77,9 @@ install_deps() {
 setup_bot() {
     echo -e "${YELLOW}[*] Installing Python packages (discord.py, aiohttp)...${NC}"
     
-    # Trying normal install first
     pip3 install --upgrade pip --quiet 2>/dev/null
     pip3 install discord.py aiohttp --quiet 2>/dev/null
     
-    # If not installed (Ubuntu 24.04 external managed env error), force install
     if ! python3 -c "import discord" 2>/dev/null; then
         echo -e "${YELLOW}[!] Standard install failed or blocked. Using --break-system-packages...${NC}"
         pip3 install discord.py aiohttp --quiet --break-system-packages
