@@ -3,8 +3,6 @@
 #  ALOOZ HOSTING — Discord AI Chat Bot
 #  Owner: SKPHDGAMER | Company: ALOOZ HOSTING
 #  Works like ChatGPT / DeepSeek / Gemini / Copilot
-#  Features: Multi-language, Auto-delete, Chat Memory, 
-#            Server Info Knowledge Base, Human Typing Effect
 # ============================================================
 
 import discord
@@ -14,6 +12,7 @@ import json
 import os
 import asyncio
 import urllib.parse
+import re
 from datetime import datetime
 from collections import defaultdict
 
@@ -53,7 +52,6 @@ AI_CHANNEL_ID = config.get("ai_channel")
 LOG_CHANNEL_ID = config.get("log_channel")
 GEMINI_API_KEY = config.get("gemini_api_key", "")
 
-# Default server information (Can be changed via /set_server_info)
 SERVER_INFO = config.get(
     "server_info", 
     "ALOOZ HOSTING is a premium game and VPS hosting provider. The owner is SKPHDGAMER."
@@ -63,35 +61,66 @@ intents = discord.Intents.all()
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
 # ---------- Chat Memory ----------
-# Stores the last 5 messages per user to maintain conversation context
 user_conversations = defaultdict(list)
-MAX_HISTORY = 5 
+MAX_HISTORY = 10 
 
 def add_to_history(user_id, role, text):
     user_conversations[user_id].append({"role": role, "content": text})
     if len(user_conversations[user_id]) > MAX_HISTORY * 2:
         user_conversations[user_id].pop(0)
 
-# ---------- AI Logic ----------
+# ---------- Anti-Duplicate & Cleaner ----------
+def clean_response(text):
+    if not text: return text
+    
+    # ১. একই লাইন বারবার আসলে ডিলিট করা
+    lines = text.split('\n')
+    seen = set()
+    unique_lines = []
+    for line in lines:
+        line_stripped = line.strip()
+        if line_stripped and line_stripped not in seen:
+            seen.add(line_stripped)
+            unique_lines.append(line)
+        elif not line_stripped:
+            unique_lines.append(line)
+    
+    text = '\n'.join(unique_lines)
+    
+    # ২. একই সাথে একাধিক Greeting থাকলে শুধু প্রথমটি রাখা
+    greetings = ["Hello!", "Hi!", "Hi there!", "Hello there!", "Namaste!"]
+    for greet in greetings:
+        if text.count(greet) > 1:
+            parts = text.split(greet)
+            text = greet + "".join(parts[1:]).strip()
+            break
+            
+    return text.strip()
+
+# ---------- AI Logic (Serial Fallback) ----------
 
 async def get_ai_response(user_id, new_prompt):
     
-    # System prompt with Server Info and strict rules
     system_prompt = (
-        "You are ALOOZ AI, a helpful AI assistant for ALOOZ HOSTING. "
+        "You are ALOOZ AI, a helpful assistant for ALOOZ HOSTING. "
         f"OFFICIAL SERVER INFORMATION: {SERVER_INFO}. "
-        "If a user asks about ALOOZ HOSTING, the owner, or the server, use this information to answer accurately. "
         "RULES:\n"
-        "1. NEVER talk about UI or clearing chat history. You are strictly a conversational AI.\n"
-        "2. If the user says 'hinglish', 'bangla', etc., reply directly in that language.\n"
-        "3. Do NOT repeat greetings. Read the history and answer the CURRENT question naturally.\n"
-        "4. Keep answers concise, helpful, and friendly."
+        "1. NEVER mention that you cannot see member lists, UI, or interfaces. Just answer the user.\n"
+        "2. If the user says 'hinglish' or 'bangla', reply in that language immediately.\n"
+        "3. Do NOT repeat greetings like 'Hello, how can I help you?' if you are already in a conversation.\n"
+        "4. Keep answers short, natural, and exactly to the point."
     )
 
     history = user_conversations[user_id]
+    
+    chat_context = ""
+    for msg in history:
+        chat_context += f"{msg['role'].capitalize()}: {msg['content']}\n"
+
+    full_prompt = f"{system_prompt}\n\n--- CHAT HISTORY ---\n{chat_context}\nUser: {new_prompt}\nAssistant:"
 
     # ---------------------------------------------------------
-    # API 1: Google Gemini (Requires API Key set via command)
+    # API 1: Google Gemini (Try 1st)
     # ---------------------------------------------------------
     if GEMINI_API_KEY and GEMINI_API_KEY.strip() != "":
         try:
@@ -99,7 +128,7 @@ async def get_ai_response(user_id, new_prompt):
             headers = {"Content-Type": "application/json"}
             params = {"key": GEMINI_API_KEY.strip()} 
             
-            contents = [{"role": "user", "parts": [{"text": system_prompt + "\n\nLet's start."}]}]
+            contents = [{"role": "user", "parts": [{"text": system_prompt}]}]
             contents.append({"role": "model", "parts": [{"text": "Understood."}]})
             
             for msg in history:
@@ -112,33 +141,31 @@ async def get_ai_response(user_id, new_prompt):
                 async with session.post(url, json=data, headers=headers, params=params, timeout=aiohttp.ClientTimeout(total=90)) as resp:
                     if resp.status == 200:
                         result = await resp.json()
-                        text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
-                        if text: return text
+                        text = result["candidates"][0]["content"]["parts"][0]["text"]
+                        log("Success: API 1 (Gemini) responded.")
+                        return clean_response(text)
         except Exception as e:
-            log(f"API 1 (Gemini) failed: {e}")
+            log(f"API 1 (Gemini) failed: {e}. Moving to API 2...")
 
     # ---------------------------------------------------------
-    # API 2: Pollinations Auto (Keyless)
+    # API 2: Pollinations Auto (Try 2nd)
     # ---------------------------------------------------------
     try:
-        full_prompt = system_prompt + "\n\n--- CHAT HISTORY ---\n"
-        for msg in history:
-            full_prompt += f"{msg['role'].capitalize()}: {msg['content']}\n"
-        full_prompt += f"\nUser: {new_prompt}\nAssistant:"
-
         encoded_prompt = urllib.parse.quote(full_prompt)
         url = f"https://text.pollinations.ai/{encoded_prompt}"
         
         async with aiohttp.ClientSession() as session:
             async with session.get(url, timeout=aiohttp.ClientTimeout(total=90)) as resp:
                 if resp.status == 200:
-                    text = (await resp.text()).strip()
-                    if text: return text
+                    text = await resp.text()
+                    if text and len(text.strip()) > 0:
+                        log("Success: API 2 (Pollinations) responded.")
+                        return clean_response(text)
     except Exception as e:
-        log(f"API 2 (Pollinations Auto) failed: {e}")
+        log(f"API 2 (Pollinations) failed: {e}. Moving to API 3...")
 
     # ---------------------------------------------------------
-    # API 3: Free Anthropic (Keyless)
+    # API 3: Free Anthropic (Try 3rd)
     # ---------------------------------------------------------
     try:
         url = "https://api.freekeyanthropicapi.com/v1/chat/completions"
@@ -155,13 +182,15 @@ async def get_ai_response(user_id, new_prompt):
             async with session.post(url, json=data, headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as resp:
                 if resp.status == 200:
                     result = await resp.json()
-                    text = result["choices"][0]["message"]["content"].strip()
-                    if text: return text
+                    text = result["choices"][0]["message"]["content"]
+                    if text and len(text.strip()) > 0:
+                        log("Success: API 3 (Anthropic) responded.")
+                        return clean_response(text)
     except Exception as e:
-        log(f"API 3 (FreeAnthropic) failed: {e}")
+        log(f"API 3 (Anthropic) failed: {e}. Moving to API 4...")
 
     # ---------------------------------------------------------
-    # API 4: UncloseAI (Keyless)
+    # API 4: UncloseAI (Try 4th)
     # ---------------------------------------------------------
     try:
         url = "https://uncloseai.com/v1/chat/completions" 
@@ -178,12 +207,14 @@ async def get_ai_response(user_id, new_prompt):
             async with session.post(url, json=data, headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as resp:
                 if resp.status == 200:
                     result = await resp.json()
-                    text = result["choices"][0]["message"]["content"].strip()
-                    if text: return text
+                    text = result["choices"][0]["message"]["content"]
+                    if text and len(text.strip()) > 0:
+                        log("Success: API 4 (UncloseAI) responded.")
+                        return clean_response(text)
     except Exception as e:
-        log(f"API 4 (UncloseAI) failed: {e}")
+        log(f"API 4 (UncloseAI) failed: {e}.")
 
-    return "⛔ Sorry, all AI services are currently down. Please try again later."
+    return "⛔ Sorry, all AI services are currently busy. Please try again."
 
 # ---------- Logging ----------
 
@@ -204,7 +235,6 @@ async def on_ready():
     log("ALOOZ HOSTING — Discord AI Bot")
     log(f"Logged in as {bot.user} (ID: {bot.user.id})")
     log(f"AI Channel ID: {AI_CHANNEL_ID}")
-    log(f"Gemini API: {'Configured' if GEMINI_API_KEY else 'Not Set'}")
     log("=" * 52)
     try:
         synced = await bot.tree.sync()
@@ -226,11 +256,11 @@ async def on_message(message):
 async def handle_ai_chat(message):
     await log_to_channel(f"**[{now_str()}]** {message.author.mention}:\n> {message.content[:500]}")
 
-    # Auto-delete user message
-    try:
-        await message.delete()
-    except Exception:
-        pass
+    # ❌ অটো-ডিলিট সরিয়ে দেওয়া হয়েছে, তাই ইউজারের মেসেজ ডিলিট হবে না
+    # try:
+    #     await message.delete()
+    # except Exception:
+    #     pass
 
     content = message.content.strip()
     has_image = bool(message.attachments)
@@ -238,7 +268,7 @@ async def handle_ai_chat(message):
     if not content and not has_image:
         return
 
-    # Human-like typing effect
+    # টাইপিং সিস্টেম (নরমাল মেম্বারের মতো)
     async with message.channel.typing():
         prompt = content
         if has_image:
@@ -246,21 +276,22 @@ async def handle_ai_chat(message):
             prompt = (prompt + f"\n[User uploaded image(s): {names}]").strip()
 
         if not prompt:
-            prompt = "The user uploaded an image. Ask what they need."
+            prompt = "The user uploaded an image."
 
         answer = await get_ai_response(message.author.id, prompt)
         
-        # Calculate delay based on text length (min 1.5s, max 3.5s)
-        typing_delay = min(max(len(answer) / 50, 1.5), 3.5)
+        # টাইপিং ডিলে (১.৫ থেকে ৩ সেকেন্ড)
+        typing_delay = min(max(len(answer) / 50, 1.5), 3.0)
         await asyncio.sleep(typing_delay)
 
+        # হিস্ট্রিতে সেভ
         add_to_history(message.author.id, "user", prompt)
         add_to_history(message.author.id, "assistant", answer)
 
-        # Split long messages
+        # লম্বা উত্তর ভেঙে পাঠানো (কিন্তু কোনো ডুপ্লিকেট ছাড়া)
         for i in range(0, len(answer), 1900):
             await message.channel.send(answer[i:i + 1900])
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(0.5)
 
     await log_to_channel(f"**ALOOZ AI replied:**\n> {answer[:500]}")
 
@@ -270,7 +301,7 @@ async def handle_ai_chat(message):
 def is_owner(interaction):
     return interaction.user.id == OWNER_ID
 
-@bot.tree.command(name="set_server_info", description="[Admin] Set the ALOOZ HOSTING server information for the bot.")
+@bot.tree.command(name="set_server_info", description="[Admin] Set the ALOOZ HOSTING server information.")
 async def set_server_info(interaction: discord.Interaction, info: str):
     global SERVER_INFO
     if not is_owner(interaction):
@@ -282,7 +313,7 @@ async def set_server_info(interaction: discord.Interaction, info: str):
     save_config(config)
     
     log(f"Server Info updated by {interaction.user}")
-    await interaction.response.send_message("✅ Server info saved! The bot will now use this information to answer questions.", ephemeral=True)
+    await interaction.response.send_message("✅ Server info saved! The bot will now use this information.", ephemeral=True)
 
 @bot.tree.command(name="set_gemini_api", description="[Admin] Set the Google Gemini API Key securely.")
 async def set_gemini_api(interaction: discord.Interaction, api_key: str):
