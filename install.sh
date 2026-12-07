@@ -65,7 +65,7 @@ install_deps() {
     PKG=$(detect_pkg)
     echo -e "${YELLOW}[*] Detected package manager: ${WHITE}$PKG${NC}"
     case "$PKG" in
-        apt)  apt-get update -y && apt-get install -y python3 python3-pip curl ;;
+        apt)  apt-get update -y && apt-get install -y python3 python3-pip python3-venv curl ;;
         dnf)  dnf install -y python3 python3-pip curl ;;
         yum)  yum install -y python3 python3-pip curl ;;
         apk)  apk add --no-cache python3 py3-pip curl ;;
@@ -76,9 +76,18 @@ install_deps() {
 
 setup_bot() {
     echo -e "${YELLOW}[*] Installing Python packages (discord.py, aiohttp)...${NC}"
+    
+    # Trying normal install first
     pip3 install --upgrade pip --quiet 2>/dev/null
-    pip3 install discord.py aiohttp --quiet
-    echo -e "${GREEN}[✓] discord.py installed${NC}"
+    pip3 install discord.py aiohttp --quiet 2>/dev/null
+    
+    # If not installed (Ubuntu 24.04 external managed env error), force install
+    if ! python3 -c "import discord" 2>/dev/null; then
+        echo -e "${YELLOW}[!] Standard install failed or blocked. Using --break-system-packages...${NC}"
+        pip3 install discord.py aiohttp --quiet --break-system-packages
+    fi
+
+    echo -e "${GREEN}[✓] Python packages installed successfully${NC}"
 }
 
 ensure_bot_file() {
