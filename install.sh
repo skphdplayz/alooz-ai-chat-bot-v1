@@ -174,7 +174,7 @@ bot_status() {
         local PID
         PID=$(cat "$PID_FILE")
         echo -e "${GREEN}[✓] Bot is RUNNING${NC}"
-        echo -e "${BLUE}PID:${NC} $PID"  # <--- এখানে কোটস ঠিক করা হয়েছে
+        echo -e "${BLUE}PID:${NC} $PID"
         echo -e "${BLUE}Running for:${NC} $(ps -o etime= -p "$PID" 2>/dev/null | tr -d ' ')"
     else
         echo -e "${RED}[✗] Bot is NOT running${NC}"
@@ -203,7 +203,7 @@ uninstall() {
     stop_bot
     rm -f "$BOT_FILE" "$CONFIG_FILE" "$PID_FILE" "$OUT_FILE"
     echo -e "${GREEN}[✓] Bot files removed${NC}"
-    echo -e "${YELLOW}[!] Python packages left installed (safe to keep).${NC}" # <--- এখানে কোটস ঠিক করা হয়েছে
+    echo -e "${YELLOW}[!] Python packages left installed (safe to keep).${NC}"
     read -rp "Press Enter to continue..."
 }
 

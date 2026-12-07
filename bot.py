@@ -220,4 +220,25 @@ async def bot_ping(interaction: discord.Interaction):
     latency = round(bot.latency * 1000, 2)
     await interaction.response.send_message(f"🏓 Pong! `{latency} ms`")
 
-@bot.tree.command(name="bot_log_ch
+@bot.tree.command(name="bot_log_channel", description="Set this channel to receive bot logs.")
+async def bot_log_channel(interaction: discord.Interaction):
+    global LOG_CHANNEL_ID
+    if not is_owner(interaction):
+        await interaction.response.send_message("⛔ Only the bot owner can use this.", ephemeral=True)
+        return
+    LOG_CHANNEL_ID = interaction.channel.id
+    config["log_channel"] = LOG_CHANNEL_ID
+    save_config(config)
+    log(f"Log channel set to {LOG_CHANNEL_ID} by {interaction.user}")
+    await interaction.response.send_message(
+        f"✅ Log channel set to {interaction.channel.mention}.\n"
+        f"All AI chats and bot logs will be sent here."
+    )
+
+# ---------- run bot ----------
+
+if __name__ == "__main__":
+    if not TOKEN:
+        print("Error: Token is missing in config.json")
+    else:
+        bot.run(TOKEN)
