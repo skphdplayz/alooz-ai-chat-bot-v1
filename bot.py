@@ -31,8 +31,12 @@ def save_config(cfg):
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=4)
 
+def now_str():
+    # Uses the VPS's own local time automatically — NO country/timezone setup needed.
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
 def log(msg):
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ts = now_str()
     line = f"[{ts}] {msg}"
     print(line, flush=True)
     try:
@@ -106,7 +110,7 @@ async def on_message(message):
 
 async def handle_ai_chat(message):
     await log_to_channel(
-        f"**[{datetime.now().strftime('%Y-%m-%d %H:%M')}]** {message.author.mention} "
+        f"**[{now_str()}]** {message.author.mention} "
         f"(in <#{message.channel.id}>):\n> {message.content[:500]}"
     )
 
@@ -216,23 +220,4 @@ async def bot_ping(interaction: discord.Interaction):
     latency = round(bot.latency * 1000, 2)
     await interaction.response.send_message(f"🏓 Pong! `{latency} ms`")
 
-@bot.tree.command(name="bot_log_channel", description="[Admin only] Set this channel as the log channel (logs all member messages + bot replies).")
-async def bot_log_channel(interaction: discord.Interaction):
-    global LOG_CHANNEL_ID
-    if not is_owner(interaction):
-        await interaction.response.send_message("⛔ Admin only.", ephemeral=True)
-        return
-    LOG_CHANNEL_ID = interaction.channel.id
-    config["log_channel"] = LOG_CHANNEL_ID
-    save_config(config)
-    log(f"Log channel set to {LOG_CHANNEL_ID} by {interaction.user}")
-    await interaction.response.send_message(
-        f"✅ Log channel set to {interaction.channel.mention}.\n"
-        f"All AI-channel member messages and bot replies will be logged here."
-    )
-
-# ---------- run ----------
-
-if __name__ == "__main__":
-    log("Starting bot...")
-    bot.run(TOKEN)
+@bot.tree.command(name="bot_log_ch

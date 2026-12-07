@@ -174,8 +174,8 @@ bot_status() {
         local PID
         PID=$(cat "$PID_FILE")
         echo -e "${GREEN}[✓] Bot is RUNNING${NC}"
-        echo -e "${BLUE}PID:${NC} $PID"
-        echo -e "${BLUE}Running for:${NC} $(ps -o etime= -p "$PID" 2>/dev/null | tr -d ' ')"
+        echo -e "${BLUE}PID:
+echo -e "${BLUE}Running for:${NC} $(ps -o etime= -p "$PID" 2>/dev/null | tr -d ' ')"
     else
         echo -e "${RED}[✗] Bot is NOT running${NC}"
     fi
@@ -253,8 +253,7 @@ main() {
     echo -e "${YELLOW}Before we begin you need:${NC}"
     echo -e "  1) A Discord Bot Token (from Discord Developer Portal)"
     echo -e "  2) Your Discord User ID (the owner)"
-    echo ""
-    read -rp "Have these ready? Press Enter to continue..."
+    echo ""read -rp "Have these ready? Press Enter to continue..."
 
     install_deps
     setup_bot
