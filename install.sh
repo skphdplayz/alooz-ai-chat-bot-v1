@@ -174,8 +174,8 @@ bot_status() {
         local PID
         PID=$(cat "$PID_FILE")
         echo -e "${GREEN}[✓] Bot is RUNNING${NC}"
-        echo -e "${BLUE}PID:
-echo -e "${BLUE}Running for:${NC} $(ps -o etime= -p "$PID" 2>/dev/null | tr -d ' ')"
+        echo -e "${BLUE}PID:${NC} $PID"  # <--- এখানে কোটস ঠিক করা হয়েছে
+        echo -e "${BLUE}Running for:${NC} $(ps -o etime= -p "$PID" 2>/dev/null | tr -d ' ')"
     else
         echo -e "${RED}[✗] Bot is NOT running${NC}"
     fi
@@ -203,7 +203,7 @@ uninstall() {
     stop_bot
     rm -f "$BOT_FILE" "$CONFIG_FILE" "$PID_FILE" "$OUT_FILE"
     echo -e "${GREEN}[✓] Bot files removed${NC}"
-    echo -e "${YELLOW}[!] Python packages left installed (safe to keep).${NC}"
+    echo -e "${YELLOW}[!] Python packages left installed (safe to keep).${NC}" # <--- এখানে কোটস ঠিক করা হয়েছে
     read -rp "Press Enter to continue..."
 }
 
@@ -253,7 +253,8 @@ main() {
     echo -e "${YELLOW}Before we begin you need:${NC}"
     echo -e "  1) A Discord Bot Token (from Discord Developer Portal)"
     echo -e "  2) Your Discord User ID (the owner)"
-    echo ""read -rp "Have these ready? Press Enter to continue..."
+    echo ""
+    read -rp "Have these ready? Press Enter to continue..."
 
     install_deps
     setup_bot
